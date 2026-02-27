@@ -33,4 +33,8 @@ static inline int32_t QJS_GPN_ENUM_ONLY(void) {
     return JS_GPN_ENUM_ONLY;
 }
 
+static inline JSValue QJS_NewCFunctionRaw(JSContext *ctx, void *func, const char *name, int length) {
+    return JS_NewCFunction(ctx, (JSCFunction *)func, name, length);
+}
+
 #endif /* QUICKJS_HELPERS_H */

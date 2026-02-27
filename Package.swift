@@ -11,6 +11,8 @@ let package = Package(
     ],
     products: [
         .library(name: "LegadoKit", targets: ["LegadoKit"]),
+        .executable(name: "legado-cui", targets: ["LegadoCUI"]),
+        .executable(name: "legado-cli", targets: ["LegadoCLI"]),
     ],
     dependencies: [
         .package(url: "https://github.com/scinfu/SwiftSoup.git", from: "2.7.0"),
@@ -66,6 +68,14 @@ let package = Package(
                     condition: .when(platforms: [.linux])
                 ),
             ]
+        ),
+        .executableTarget(
+            name: "LegadoCUI",
+            dependencies: ["LegadoKit"]
+        ),
+        .executableTarget(
+            name: "LegadoCLI",
+            dependencies: ["LegadoKit"]
         ),
         .testTarget(
             name: "LegadoKitTests",

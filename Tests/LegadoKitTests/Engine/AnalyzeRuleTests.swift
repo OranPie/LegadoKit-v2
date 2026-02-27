@@ -100,11 +100,291 @@ struct AnalyzeRuleTests {
         let rule = AnalyzeRule()
         rule.setContent(html)
         // First verify what CSS returns without replacement
-        let raw = rule.getString("h3@text")
+        _ = rule.getString("h3@text")
         // Then test with replacement
         let result = rule.getString("h3@text##Book ##Novel ")
         // "Book One\nBook Two" → "Novel One\nNovel Two"
         #expect(result.contains("Novel"))
+    }
+
+    // MARK: - JS Library
+
+    @Test func jsLibIsLoadedForAnalyzeRule() {
+        var source = BookSource()
+        source.jsLib = "function legado_make(v){ return 'lib-' + v; }"
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+
+        let result = rule.getString("@js:legado_make('ok')")
+        #expect(result == "lib-ok")
+    }
+
+    @Test func jsBridgeSourceAndJavaState() {
+        SourceRuntimeStateStore.shared.clear(sourceKey: "https://source.example")
+        var source = BookSource()
+        source.bookSourceUrl = "https://source.example"
+        source.bookSourceName = "Source"
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+
+        _ = rule.getString("@js:source.setVariable('v1'); java.put('k','x'); 'ok'")
+        let sourceVar = rule.getString("@js:source.getVariable()")
+        let javaValue = rule.getString("@js:java.get('k')")
+        let sourceKey = rule.getString("@js:source.getKey()")
+
+        #expect(sourceVar == "v1")
+        #expect(javaValue == "x")
+        #expect(sourceKey == "https://source.example")
+    }
+
+    @Test func jsBridgeLoginHeaderHelpers() {
+        SourceRuntimeStateStore.shared.clear(sourceKey: "https://source-header.example")
+        var source = BookSource()
+        source.bookSourceUrl = "https://source-header.example"
+        source.bookSourceName = "Source Header"
+
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+        _ = rule.getString("@js:source.putLoginHeader('{\"Cookie\":\"sid=1\"}')")
+        let cookie = rule.getString("@js:source.getLoginHeaderMap().Cookie")
+        _ = rule.getString("@js:source.removeLoginHeader()")
+        let headerAfterRemove = rule.getString("@js:source.getLoginHeader()")
+
+        #expect(cookie == "sid=1")
+        #expect(headerAfterRemove.isEmpty)
+    }
+
+    @Test func loginUrlHelperFunctionsAreAvailableInRules() {
+        SourceRuntimeStateStore.shared.clear(sourceKey: "https://helper-scope.example")
+        var source = BookSource()
+        source.bookSourceUrl = "https://helper-scope.example"
+        source.loginUrl = """
+        function helperPickServer() {
+            return "https://helper.example";
+        }
+        """
+
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+
+        let out = rule.getString("@js:helperPickServer()")
+        #expect(out == "https://helper.example")
+    }
+
+    @Test func cookieMapPersistsAcrossRuleEvaluations() {
+        let sourceKey = "https://cookie-persist.example"
+        SourceRuntimeStateStore.shared.clear(sourceKey: sourceKey)
+        var source = BookSource()
+        source.bookSourceUrl = sourceKey
+
+        let writer = AnalyzeRule(source: source)
+        writer.setContent("ignored")
+        _ = writer.getString("@js:cookie.setCookie('https://cookie.example', 'qttoken=abc;deviceId=d1'); 'ok'")
+
+        let reader = AnalyzeRule(source: source)
+        reader.setContent("ignored")
+        let cookie = reader.getString("@js:cookie.getCookie('https://cookie.example')")
+        let token = reader.getString("@js:cookie.getKey('https://cookie.example', 'qttoken')")
+        #expect(cookie.contains("qttoken=abc"))
+        #expect(token == "abc")
+    }
+
+    @Test func jsLibIsLoadedForAnalyzeUrl() {
+        var source = BookSource()
+        source.jsLib = "function make_url(){ return 'https://example.com/search?q=swift'; }"
+
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "@js:make_url()",
+            source: source
+        )
+
+        #expect(analyzeUrl.url == "https://example.com/search?q=swift")
+    }
+
+    @Test func jsLibMapDataUrlIsResolved() {
+        var source = BookSource()
+        source.jsLib = "{\"lib\":\"data:text/javascript,function%20lib_map_fn()%7Breturn%20'map-ok'%3B%7D\"}"
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+        let result = rule.getString("@js:lib_map_fn()")
+        #expect(result == "map-ok")
+    }
+
+    @Test func analyzeUrlMergesRuntimeLoginHeader() {
+        SourceRuntimeStateStore.shared.set(
+            sourceKey: "https://header-merge.example",
+            state: SourceRuntimeState(loginHeader: "{\"Cookie\":\"sid=abc\"}")
+        )
+        var source = BookSource()
+        source.bookSourceUrl = "https://header-merge.example"
+        source.header = "{\"User-Agent\":\"ua\"}"
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com",
+            source: source
+        )
+        #expect(analyzeUrl.headerMap["User-Agent"] == "ua")
+        #expect(analyzeUrl.headerMap["Cookie"] == "sid=abc")
+    }
+
+    @Test func analyzeUrlParsesTimeoutOptions() {
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com,{\"readTimeout\":1234,\"callTimeout\":5678}"
+        )
+        #expect(analyzeUrl.readTimeout == 1234)
+        #expect(analyzeUrl.callTimeout == 5678)
+    }
+
+    @Test func analyzeUrlEncodesGetQueryWithCharsetRules() async throws {
+        let client = CaptureHTTPClient()
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com/search?q=a b&k=1+2,{\"charset\":\"utf-8\"}"
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+        let captured = await client.snapshot()
+        #expect(captured.url == "https://example.com/search?q=a%20b&k=1%2B2")
+        #expect(captured.method == "GET")
+    }
+
+    @Test func analyzeUrlEncodesPostFormBodyWithCharsetRules() async throws {
+        let client = CaptureHTTPClient()
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com/post,{\"method\":\"POST\",\"body\":\"a b=1+2\",\"charset\":\"utf-8\"}"
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+        let captured = await client.snapshot()
+        #expect(captured.method == "POST")
+        #expect(captured.body == "a+b=1%2B2")
+    }
+
+    @Test func analyzeUrlDoesNotDoubleEncodeGetQuery() async throws {
+        let client = CaptureHTTPClient()
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com/search?q=a%20b&token=abc%2B123,{\"charset\":\"utf-8\"}"
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+        let captured = await client.snapshot()
+        #expect(captured.url == "https://example.com/search?q=a%20b&token=abc%2B123")
+    }
+
+    @Test func analyzeUrlDoesNotDoubleEncodePostBody() async throws {
+        let client = CaptureHTTPClient()
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com/post,{\"method\":\"POST\",\"body\":\"k=a%20b&token=abc%2B123\",\"charset\":\"utf-8\"}"
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+        let captured = await client.snapshot()
+        #expect(captured.body == "k=a+b&token=abc%2B123")
+    }
+
+    @Test func analyzeUrlTracksOptionDecodeFailuresAndUnsupportedKeys() {
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com,{\"method\":\"POST\",\"foo\":\"bar\","
+        )
+        #expect(analyzeUrl.optionDecodeFailed)
+        #expect(analyzeUrl.unsupportedOptionKeys.isEmpty)
+
+        let analyzeUrl2 = AnalyzeUrl(
+            ruleUrl: "https://example.com,{\"method\":\"POST\",\"foo\":\"bar\"}"
+        )
+        #expect(!analyzeUrl2.optionDecodeFailed)
+        #expect(analyzeUrl2.unsupportedOptionKeys == ["foo"])
+    }
+
+    @Test func analyzeUrlDecodesDataUrlBody() async throws {
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "data:;base64,eyJrZXkiOiJ2YWx1ZSJ9"
+        )
+        let response = try await analyzeUrl.getStrResponse()
+        #expect(response.body == "{\"key\":\"value\"}")
+    }
+
+    @Test func analyzeUrlReturnsHexBodyForTypedDataUrl() async throws {
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "data:;base64,eyJrZXkiOiJ2YWx1ZSJ9,{\"type\":\"qingtian3\"}"
+        )
+        let response = try await analyzeUrl.getStrResponse()
+        #expect(response.body == "7b226b6579223a2276616c7565227d")
+    }
+
+    @Test func analyzeUrlSupportsJsHeaderRule() {
+        var source = BookSource()
+        source.bookSourceUrl = "https://header-js.example"
+        source.header = "@js:'{\"X-Test\":\"ok\",\"User-Agent\":\"ua-js\"}'"
+        let analyzeUrl = AnalyzeUrl(ruleUrl: "https://example.com", source: source)
+        #expect(analyzeUrl.headerMap["X-Test"] == "ok")
+        #expect(analyzeUrl.headerMap["User-Agent"] == "ua-js")
+    }
+
+    @Test func analyzeUrlJsDoesNotExposeBookBridgeByDefault() {
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://example.com/path,{\"js\":\"book ? 'https://example.com/a' : 'https://example.com/b'\"}"
+        )
+        #expect(analyzeUrl.url == "https://example.com/b")
+    }
+
+    @Test func analyzeUrlMergesRuntimeCookieForRequest() async throws {
+        let sourceKey = "https://cookie-merge.example"
+        SourceRuntimeStateStore.shared.set(
+            sourceKey: sourceKey,
+            state: SourceRuntimeState(cookieMap: [
+                "https://cookie-host.example": "qttoken=abc; deviceId=d1",
+            ])
+        )
+        var source = BookSource()
+        source.bookSourceUrl = sourceKey
+
+        let client = CaptureHTTPClient()
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://cookie-host.example/path",
+            source: source
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+        let captured = await client.snapshot()
+        #expect(captured.headers["Cookie"]?.contains("qttoken=abc") == true)
+    }
+
+    @Test func analyzeUrlPersistsSetCookieHeaderToRuntimeState() async throws {
+        let sourceKey = "https://cookie-persist-header.example"
+        SourceRuntimeStateStore.shared.clear(sourceKey: sourceKey)
+        var source = BookSource()
+        source.bookSourceUrl = sourceKey
+
+        let client = CaptureHTTPClient()
+        await client.setResponseHeaders(["Set-Cookie": "sid=abc; Path=/; HttpOnly"])
+        let analyzeUrl = AnalyzeUrl(
+            ruleUrl: "https://cookie-save.example/path",
+            source: source
+        )
+        _ = try await analyzeUrl.getStrResponse(httpClient: client)
+
+        let runtime = SourceRuntimeStateStore.shared.snapshot(sourceKey: sourceKey)
+        #expect(runtime.cookieMap["https://cookie-save.example/path"]?.contains("sid=abc") == true)
+    }
+
+    @Test func javaGetCookieReadsFromLoginHeader() {
+        SourceRuntimeStateStore.shared.set(
+            sourceKey: "https://cookie.example",
+            state: SourceRuntimeState(loginHeader: "{\"Cookie\":\"sid=abc; token=1\"}")
+        )
+        var source = BookSource()
+        source.bookSourceUrl = "https://cookie.example"
+        let rule = AnalyzeRule(source: source)
+        rule.setContent("ignored")
+        let cookie = rule.getString("@js:java.getCookie(source.getKey(),'sid')")
+        #expect(cookie == "abc")
+    }
+
+    @Test func javaBase64EncodeSupportsUTF8RoundTrip() {
+        let rule = AnalyzeRule()
+        rule.setContent("ignored")
+        let result = rule.getString("""
+        @js:
+        let raw = JSON.stringify({source:'番茄',tab:'小说'});
+        let b64 = java.base64Encode(raw);
+        java.hexDecodeToString('data:;base64,' + b64);
+        """)
+        #expect(result.contains("番茄"))
+        #expect(result.contains("小说"))
     }
 
     // MARK: - HTML Unescape
@@ -207,5 +487,40 @@ struct HTMLUnescapeTests {
 
     @Test func noEntities() {
         #expect("hello world".htmlUnescape() == "hello world")
+    }
+}
+
+private actor CaptureHTTPClient: HTTPClientProtocol {
+    struct Snapshot {
+        var method: String = ""
+        var url: String = ""
+        var body: String? = nil
+        var headers: [String: String] = [:]
+    }
+
+    private var snapshotValue = Snapshot()
+    private var responseHeaders: [String: String] = [:]
+
+    func get(url: String, headers: [String : String]) async throws -> StrResponse {
+        snapshotValue = Snapshot(method: "GET", url: url, body: nil, headers: headers)
+        return StrResponse(url: url, body: "ok", headers: responseHeaders)
+    }
+
+    func post(url: String, headers: [String : String], body: String?, contentType: String?) async throws -> StrResponse {
+        snapshotValue = Snapshot(method: "POST", url: url, body: body, headers: headers)
+        return StrResponse(url: url, body: "ok", headers: responseHeaders)
+    }
+
+    func head(url: String, headers: [String : String]) async throws -> StrResponse {
+        snapshotValue = Snapshot(method: "HEAD", url: url, body: nil, headers: headers)
+        return StrResponse(url: url, body: "", headers: responseHeaders)
+    }
+
+    func snapshot() -> Snapshot {
+        snapshotValue
+    }
+
+    func setResponseHeaders(_ headers: [String: String]) {
+        responseHeaders = headers
     }
 }

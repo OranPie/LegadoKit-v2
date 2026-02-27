@@ -24,6 +24,9 @@ public struct BookSource: Sendable {
     public var coverDecodeJs: String? = nil
     public var enabledCookieJar: Bool? = true
     public var jsLib: String? = nil
+    public var customButton: Bool? = nil
+    public var eventListener: Bool? = nil
+    public var sourceActions: String? = nil
     // URLs
     public var bookUrlPattern: String? = nil
     public var exploreUrl: String? = nil
@@ -53,7 +56,7 @@ extension BookSource: Codable {
         case bookSourceComment, variableComment, customOrder, enabled
         case enabledExplore, lastUpdateTime, respondTime, weight
         case concurrentRate, header, loginUrl, loginUi, loginCheckJs
-        case coverDecodeJs, enabledCookieJar, jsLib
+        case coverDecodeJs, enabledCookieJar, jsLib, customButton, eventListener, sourceActions
         case bookUrlPattern, exploreUrl, exploreScreen, searchUrl
         case ruleSearch, ruleExplore, ruleBookInfo, ruleToc, ruleContent, ruleReview
     }
@@ -80,6 +83,9 @@ extension BookSource: Codable {
         coverDecodeJs     = try? c.decode(String.self, forKey: .coverDecodeJs)
         enabledCookieJar  = try? c.decode(Bool.self, forKey: .enabledCookieJar)
         jsLib             = try? c.decode(String.self, forKey: .jsLib)
+        customButton      = try? c.decode(Bool.self, forKey: .customButton)
+        eventListener     = try? c.decode(Bool.self, forKey: .eventListener)
+        sourceActions     = try? c.decode(String.self, forKey: .sourceActions)
         bookUrlPattern    = try? c.decode(String.self, forKey: .bookUrlPattern)
         exploreUrl        = try? c.decode(String.self, forKey: .exploreUrl)
         exploreScreen     = try? c.decode(String.self, forKey: .exploreScreen)
@@ -114,6 +120,9 @@ extension BookSource: Codable {
         try c.encodeIfPresent(coverDecodeJs, forKey: .coverDecodeJs)
         try c.encodeIfPresent(enabledCookieJar, forKey: .enabledCookieJar)
         try c.encodeIfPresent(jsLib, forKey: .jsLib)
+        try c.encodeIfPresent(customButton, forKey: .customButton)
+        try c.encodeIfPresent(eventListener, forKey: .eventListener)
+        try c.encodeIfPresent(sourceActions, forKey: .sourceActions)
         try c.encodeIfPresent(bookUrlPattern, forKey: .bookUrlPattern)
         try c.encodeIfPresent(exploreUrl, forKey: .exploreUrl)
         try c.encodeIfPresent(exploreScreen, forKey: .exploreScreen)

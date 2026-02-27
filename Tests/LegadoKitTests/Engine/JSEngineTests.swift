@@ -68,6 +68,25 @@ struct JSEngineTests {
         #expect(result as? String == "hi world")
     }
 
+    @Test func evaluateDictionaryAnyBinding() throws {
+        let engine = JSEngine()
+        let result = try engine.evaluate(
+            "result.item_id + ':' + result.title",
+            bindings: ["result": ["item_id": "123", "title": "abc"] as [String: Any]]
+        )
+        #expect(result as? String == "123:abc")
+    }
+
+    @Test func evaluateNSDictionaryBinding() throws {
+        let engine = JSEngine()
+        let dict: NSDictionary = ["item_id": "456", "title": "def"]
+        let result = try engine.evaluate(
+            "result.item_id + ':' + result.title",
+            bindings: ["result": dict]
+        )
+        #expect(result as? String == "456:def")
+    }
+
     @Test func setAndGetGlobal() throws {
         let engine = JSEngine()
         engine.setGlobal("myVar", value: "test123")
@@ -106,5 +125,26 @@ struct JSEngineTests {
             'Chapter 123'.match(/\\d+/)[0]
         """)
         #expect(result as? String == "123")
+    }
+
+    @Test func javaAjaxDataUrl() throws {
+        let engine = JSEngine()
+        let result = try engine.evaluate("java.ajax('data:text/plain,hello')")
+        #expect((result as? String)?.contains("hello") == true)
+    }
+
+    @Test func javaAjaxDataUrlWithEmbeddedOptions() throws {
+        let engine = JSEngine()
+        let result = try engine.evaluate("""
+            java.ajax('data:;base64,5Lit5paH,{"type":"json"}')
+        """)
+        #expect(result as? String == "e4b8ade69687")
+    }
+
+    @Test func javaHexDecodeToStringDecodesUTF8Hex() throws {
+        let engine = JSEngine()
+        _ = try engine.evaluate(JSBridgePrelude.script)
+        let result = try engine.evaluate("java.hexDecodeToString('e4b8ade69687')")
+        #expect(result as? String == "中文")
     }
 }

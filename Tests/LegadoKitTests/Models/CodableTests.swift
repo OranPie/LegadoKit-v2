@@ -97,6 +97,16 @@ struct BookSourceCodableTests {
         let headers = sources[0].getHeaderMap()
         #expect(headers["User-Agent"] == "Mozilla/5.0")
     }
+
+    @Test func sourceActionsRoundTrip() throws {
+        var source = BookSource()
+        source.bookSourceUrl = "https://source-actions.example"
+        source.bookSourceName = "Source Actions"
+        source.sourceActions = "[{\"name\":\"Refresh\",\"type\":\"button\",\"action\":\"run()\"}]"
+        let data = try JSONEncoder().encode(source)
+        let decoded = try JSONDecoder().decode(BookSource.self, from: data)
+        #expect(decoded.sourceActions?.contains("Refresh") == true)
+    }
 }
 
 @Suite("RssSource Codable Tests")

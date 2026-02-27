@@ -44,11 +44,7 @@ public protocol BaseSourceProtocol: Sendable {
 
 extension BaseSourceProtocol {
     public func getHeaderMap() -> [String: String] {
-        guard let h = header,
-              let data = h.data(using: .utf8),
-              let map = try? JSONDecoder().decode([String: String].self, from: data)
-        else { return [:] }
-        return map
+        HeaderRuleResolver.resolve(header: header, source: self)
     }
 }
 

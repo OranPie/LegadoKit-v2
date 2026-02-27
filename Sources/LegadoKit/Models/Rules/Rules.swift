@@ -76,6 +76,10 @@ public struct ExploreKind: Codable, Sendable {
     public var title: String = ""
     public var url: String? = nil
     public init() {}
+    public init(title: String, url: String?) {
+        self.title = title
+        self.url = url
+    }
 }
 
 public struct ReviewRule: Codable, Sendable {

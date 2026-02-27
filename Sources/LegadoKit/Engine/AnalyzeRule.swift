@@ -28,6 +28,8 @@ public final class AnalyzeRule {
 
     // JS engine (lazy)
     private var jsEngine: JSEngine?
+    private var jsBridgePrepared: Bool = false
+    private var jsLibPrepared: Bool = false
 
     // MARK: - Patterns
 
@@ -106,6 +108,31 @@ public final class AnalyzeRule {
     }
 
     // MARK: - getString
+
+    public func getElement(_ ruleStr: String?, mContent: Any? = nil, isUrl: Bool = false) -> Any? {
+        guard let ruleStr = ruleStr, !ruleStr.isEmpty else { return nil }
+        let ruleList = splitSourceRuleCached(ruleStr)
+        return getElement(ruleList, mContent: mContent, isUrl: isUrl)
+    }
+
+    public func getElement(_ ruleList: [SourceRule], mContent: Any? = nil, isUrl: Bool = false) -> Any? {
+        var result: Any? = mContent ?? content
+        guard result != nil, !ruleList.isEmpty else { return nil }
+
+        for var sourceRule in ruleList {
+            putRule(sourceRule.putMap)
+            makeUpRule(&sourceRule, result: result)
+            guard result != nil else { continue }
+            let rule = sourceRule.rule
+            if !rule.trimmingCharacters(in: .whitespaces).isEmpty || sourceRule.replaceRegex.isEmpty {
+                result = executeRuleElement(sourceRule, content: result, isUrl: isUrl)
+            }
+            if result != nil && !sourceRule.replaceRegex.isEmpty {
+                result = replaceRegex(String(describing: result!), rule: sourceRule)
+            }
+        }
+        return result
+    }
 
     public func getString(_ ruleStr: String?, isUrl: Bool = false, unescape: Bool = true) -> String {
         guard let ruleStr = ruleStr, !ruleStr.isEmpty else { return "" }
@@ -301,17 +328,73 @@ public final class AnalyzeRule {
 
     public func evalJS(_ jsStr: String, result: Any? = nil) -> Any? {
         let engine = getJSEngine()
-        let bindings: [String: Any?] = [
-            "source": nil, // TODO: serialize source for JS
-            "book": nil,
+        engine.setGlobal("__swift_book_variable", value: ruleData?.variable)
+        engine.setGlobal("rssArticle", value: nil)
+        JSRuntimeBridge.prepareEngine(engine, source: source, bindings: [
             "result": result,
             "baseUrl": baseUrl,
-            "chapter": nil,
             "title": chapter?.title,
             "src": content,
             "nextChapterUrl": nextChapterUrl,
-        ]
-        return try? engine.evaluate(jsStr, bindings: bindings)
+        ], loadScripts: false)
+        prepareJSLibIfNeeded()
+        let preparedScript = prepareLegacyGlobalsIfNeeded(jsStr)
+        var value: Any?
+        do {
+            value = try engine.evaluate(preparedScript)
+        } catch {
+            if let patched = patchScriptForReferenceError(preparedScript, error: error) {
+                value = try? engine.evaluate(patched)
+            }
+        }
+        if value == nil {
+            if let contentURL = engine.getGlobal("content_url") as? String,
+               !contentURL.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                JSRuntimeBridge.persistState(engine, source: source)
+                return contentURL
+            }
+            if let resultValue = engine.getGlobal("result"),
+               resultValue is String || resultValue is NSNumber {
+                JSRuntimeBridge.persistState(engine, source: source)
+                return resultValue
+            }
+        }
+        JSRuntimeBridge.persistState(engine, source: source)
+        return value
+    }
+
+    private func prepareLegacyGlobalsIfNeeded(_ script: String) -> String {
+        script
+    }
+
+    private func patchScriptForReferenceError(_ script: String, error: Error) -> String? {
+        let message: String
+        if case let LegadoError.jsError(msg) = error {
+            message = msg
+        } else {
+            message = error.localizedDescription
+        }
+        guard let name = undefinedIdentifier(in: message) else { return nil }
+        return """
+        (() => {
+        var \(name) = globalThis.\(name);
+        \(script)
+        globalThis.\(name) = (typeof \(name) === 'undefined') ? globalThis.\(name) : \(name);
+        return (typeof \(name) === 'undefined') ? undefined : \(name);
+        })()
+        """
+    }
+
+    private func undefinedIdentifier(in message: String) -> String? {
+        guard let regex = try? NSRegularExpression(pattern: "([A-Za-z_][A-Za-z0-9_]*) is not defined") else {
+            return nil
+        }
+        let ns = message as NSString
+        let range = NSRange(location: 0, length: ns.length)
+        guard let match = regex.firstMatch(in: message, range: range), match.numberOfRanges > 1 else {
+            return nil
+        }
+        return ns.substring(with: match.range(at: 1))
     }
 
     // MARK: - Private Helpers
@@ -558,6 +641,26 @@ public final class AnalyzeRule {
         }
     }
 
+    private func executeRuleElement(_ sr: SourceRule, content: Any?, isUrl: Bool = false) -> Any? {
+        guard let content = content else { return nil }
+        let rule = sr.rule
+        switch sr.mode {
+        case .js:
+            return evalJS(rule, result: content)
+        case .json:
+            return getAnalyzeByJSONPath(content).getObject(rule)
+        case .xPath:
+            return getAnalyzeByXPath(content).getString(rule)
+        case .css:
+            if isUrl {
+                return getAnalyzeByCSS(content).getString0(rule)
+            }
+            return getAnalyzeByCSS(content).getString(rule)
+        case .regex:
+            return rule
+        }
+    }
+
     private func executeRuleList(_ sr: SourceRule, content: Any?) -> Any? {
         guard let content = content else { return nil }
         let rule = sr.rule
@@ -615,6 +718,19 @@ public final class AnalyzeRule {
         let engine = JSEngine()
         jsEngine = engine
         return engine
+    }
+
+    private func prepareJSLibIfNeeded() {
+        prepareJSBridgeIfNeeded()
+        guard !jsLibPrepared else { return }
+        jsLibPrepared = true
+    }
+
+    private func prepareJSBridgeIfNeeded() {
+        guard !jsBridgePrepared else { return }
+        jsBridgePrepared = true
+        let engine = getJSEngine()
+        JSRuntimeBridge.prepareEngine(engine, source: source, bindings: [:])
     }
 }
 
